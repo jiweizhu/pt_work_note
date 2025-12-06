@@ -1,0 +1,90 @@
+@startuml
+autonumber 1 "<b>##. "
+title "Update internal role api"
+participant Client as c
+participant "IRS\nUpdateInternalRole" as irs
+participant "RoleChangeLib" as lib
+participant Oracle as db
+
+'irs -> irs : validation
+
+alt request with object_id & object_type
+    irs -> irs : setImplicitRoleObjectType BILLING_ACCOUNT or MSISDN
+    note left
+        setImplicitRole = true
+    end note
+end
+
+irs -> db : query role by request attribute
+
+
+'group queryRoleData
+'    alt request with iamRoleId
+'        irs -> db : query role by iamRoleId
+'
+'        alt existing role's objectType billing_account or msisdn
+'            irs -> irs : context.setImplicitRole(true);
+'            note left
+'                context.setDbExistingRoleBO(roleBO);
+'                ProcessingRoleBO processingRoleBO = context.getProcessingRoleBO();
+'                BeanUtils.copyProperties(roleBO, processingRoleBO);
+'            end note
+'        end
+'    end
+'
+'    alt request is ImplicitRole
+'        irs -> db : query role by SourceIdAndSourceTypeAndObjectIdAndObjectTypeAndRole
+'        note left
+'            context.setDbExistingRoleBO(roleBO);
+'            ProcessingRoleBO processingRoleBO = context.getProcessingRoleBO();
+'            BeanUtils.copyProperties(roleBO, processingRoleBO);
+'        end note
+'    end
+'end
+
+alt role to be updated is not internal role
+    irs --> c : 400 invalid request
+    note left
+            //iam.biz.internalRole.condition=
+            // [{"source_type":["contract","user"],"object_type":["contract","ban"],"role":["AV","CAV","R","AO","AM"],"state":["accepted"]},
+            // {"source_type":["user"],"object_type":["billing_account"],"role":["AO","AM"],"state":["implicit"]},
+            // {"source_type":["user"],"object_type":["msisdn"],"role":["link"],"state":["implicit","expired","cancelled"]}]
+    end note
+end
+
+'irs -> irs : getUpdateInternalRoleStrategyType
+alt request role object_type is billing_account
+'    irs -> irs : updateImplicitBaRoleStrategy.executeUpdate
+
+    group updateImplicitBaRoleStrategy.executeUpdate
+        irs -> irs : validate with existing role & new role
+    end
+
+    alt request with role & state is implicit
+        group#orange #lightBlue new implementation for BR763
+            irs -> irs : build downgradeImplicitBanRole request
+            note left
+                Refer to the new configuration:
+                1. super implicit ban role
+                1. downgrade implicit role
+            end note
+            irs -> lib : implicitRoleChangeHelper.downgradeImplicitBanRole
+            group RoleChangeLib#downgradeImplicitBanRole
+                alt request with AO(configurable) role
+                    lib -> db : downgrade existing implicit AO(configurable) role under same ban
+                end
+            end
+        end
+
+
+        irs -> lib : implicitRoleChangeHelper.convertImplicitBanRoleIntoIamRole
+        note left : same flow as createInternalRole
+    end
+
+== existing handling ==
+    alt request implicitRole has not been cleanup
+        irs -> db : roleBoService.updateRole
+    end
+end
+
+@enduml
